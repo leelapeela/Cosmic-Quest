@@ -1,24 +1,52 @@
 const { createCookieJar, parseSetCookieHeaders } = require("./cookies");
 
+const DEFAULT_TIMEOUT_MS = 10000;
+
+/**
+ * Normalizes an Origin or URL string to its canonical `scheme://host[:port]` origin.
+ *
+ * @param {string | undefined | null} rawOrigin
+ * @returns {string | null}
+ */
+const normalizeOrigin = (rawOrigin) => {
+    if (rawOrigin === undefined || rawOrigin === null) {
+        return null;
+    }
+
+    const trimmed = String(rawOrigin).trim();
+    if (trimmed.length === 0) {
+        return null;
+    }
+
+    try {
+        return new URL(trimmed).origin;
+    } catch {
+        throw new Error("Invalid defaultOrigin for createHttpClient. Expected a valid URL.");
+    }
+};
+
 /**
  * Creates a lightweight Fetch-based HTTP test client with cookie jar and CSRF support.
  *
  * @param {{
  *   baseUrl: string,
  *   defaultOrigin?: string,
- *   cookieJar?: ReturnType<typeof createCookieJar>
+ *   cookieJar?: ReturnType<typeof createCookieJar>,
+ *   timeoutMs?: number
  * }} config
  */
 const createHttpClient = ({
     baseUrl,
     defaultOrigin = process.env.CLIENT_URL,
-    cookieJar = createCookieJar()
+    cookieJar = createCookieJar(),
+    timeoutMs = DEFAULT_TIMEOUT_MS
 }) => {
     if (typeof baseUrl !== "string" || baseUrl.trim().length === 0) {
         throw new Error("createHttpClient requires a valid baseUrl.");
     }
 
     const normalizedBaseUrl = baseUrl.replace(/\/+$/, "");
+    const normalizedDefaultOrigin = normalizeOrigin(defaultOrigin);
 
     /**
      * Executes an HTTP request against the test server using built-in fetch.
@@ -41,8 +69,8 @@ const createHttpClient = ({
 
         const headers = { ...(options.headers || {}) };
 
-        if (includeOrigin && defaultOrigin && !headers.Origin && !headers.origin) {
-            headers.Origin = defaultOrigin;
+        if (includeOrigin && normalizedDefaultOrigin && !headers.Origin && !headers.origin) {
+            headers.Origin = normalizedDefaultOrigin;
         }
 
         if (includeCookies && !headers.Cookie && !headers.cookie) {
@@ -73,11 +101,13 @@ const createHttpClient = ({
         }
 
         const targetPath = path.startsWith("/") ? path : `/${path}`;
+        const signal = options.signal || AbortSignal.timeout(options.timeoutMs || timeoutMs);
         const response = await fetch(`${normalizedBaseUrl}${targetPath}`, {
             method,
             headers,
             body: serializedBody,
-            redirect: "manual"
+            redirect: "manual",
+            signal
         });
 
         const parsedCookies = parseSetCookieHeaders(response.headers);
@@ -125,5 +155,6 @@ const createHttpClient = ({
 };
 
 module.exports = {
+    normalizeOrigin,
     createHttpClient
 };

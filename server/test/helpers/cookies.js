@@ -1,3 +1,22 @@
+const util = require("node:util");
+
+/**
+ * Splits a combined Set-Cookie header string without breaking comma-containing Expires dates.
+ *
+ * @param {string} combined
+ * @returns {string[]}
+ */
+const splitSetCookieHeader = (combined) => {
+    if (typeof combined !== "string" || combined.trim().length === 0) {
+        return [];
+    }
+
+    return combined
+        .split(/,(?=\s*[!#$%&'*+\-.^_`|~0-9A-Za-z]+=)/)
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+};
+
 /**
  * Parses a single Set-Cookie header line into name, value, and normalized attributes.
  *
@@ -9,6 +28,7 @@
  *     httpOnly: boolean,
  *     secure: boolean,
  *     sameSite: string | null,
+ *     domain: string | null,
  *     path: string | null,
  *     maxAge: number | null,
  *     expires: string | null
@@ -35,6 +55,7 @@ const parseSetCookieString = (rawHeader) => {
         httpOnly: false,
         secure: false,
         sameSite: null,
+        domain: null,
         path: null,
         maxAge: null,
         expires: null
@@ -51,6 +72,8 @@ const parseSetCookieString = (rawHeader) => {
             attributes.secure = true;
         } else if (key === "samesite") {
             attributes.sameSite = val.toLowerCase();
+        } else if (key === "domain") {
+            attributes.domain = val || null;
         } else if (key === "path") {
             attributes.path = val;
         } else if (key === "max-age") {
@@ -81,7 +104,7 @@ const parseSetCookieHeaders = (headers) => {
     } else if (typeof headers.get === "function") {
         const combined = headers.get("set-cookie");
         if (combined) {
-            rawList = [combined];
+            rawList = splitSetCookieHeader(combined);
         }
     }
 
@@ -148,6 +171,7 @@ const createCookieJar = () => {
                 httpOnly: false,
                 secure: false,
                 sameSite: null,
+                domain: null,
                 path: "/",
                 maxAge: null,
                 expires: null,
@@ -167,11 +191,18 @@ const createCookieJar = () => {
         set,
         delete: remove,
         clear,
-        names
+        names,
+        [util.inspect.custom]() {
+            return `[CookieJar: ${store.size} cookie(s) (${names().join(", ")})]`;
+        },
+        toJSON() {
+            return { cookieNames: names() };
+        }
     };
 };
 
 module.exports = {
+    splitSetCookieHeader,
     parseSetCookieString,
     parseSetCookieHeaders,
     createCookieJar

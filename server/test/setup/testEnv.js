@@ -4,6 +4,7 @@ const dotenv = require("dotenv");
 const { validateEnv } = require("../../config/env");
 
 const MIN_TEST_JWT_SECRET_BYTES = 32;
+const DEFAULT_TEST_PORT = "5001";
 const DEFAULT_ENV_TEST_PATH = path.resolve(__dirname, "../../.env.test");
 
 /**
@@ -56,8 +57,8 @@ const configureTestEnv = (options = {}) => {
     targetEnv.MONGODB_URI = rawTestMongoUri.trim();
     targetEnv.JWT_SECRET = testJwtSecret;
     targetEnv.CLIENT_URL = rawClientUrl.trim();
-    if (!targetEnv.PORT) {
-        targetEnv.PORT = "0";
+    if (!targetEnv.PORT || String(targetEnv.PORT).trim() === "0") {
+        targetEnv.PORT = DEFAULT_TEST_PORT;
     }
 
     const validated = validateEnv(targetEnv);
@@ -72,5 +73,6 @@ const configureTestEnv = (options = {}) => {
 
 module.exports = {
     MIN_TEST_JWT_SECRET_BYTES,
+    DEFAULT_TEST_PORT,
     configureTestEnv
 };

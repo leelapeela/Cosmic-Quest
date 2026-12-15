@@ -1,6 +1,16 @@
 const { configureTestEnv } = require("./testEnv");
 const { connectTestDatabase, disconnectTestDatabase } = require("./database");
 
+const SERVER_MODULE_PATH = require.resolve("../../server");
+
+/**
+ * Clears the cached Express/Socket.IO server module so repeated start/stop cycles
+ * instantiate fresh HTTP and Socket.IO server instances without modifying server.js.
+ */
+const clearCachedServerModule = () => {
+    delete require.cache[SERVER_MODULE_PATH];
+};
+
 /**
  * Safely closes Socket.IO, the HTTP server, and the isolated MongoDB connection.
  *
@@ -10,31 +20,40 @@ const { connectTestDatabase, disconnectTestDatabase } = require("./database");
 const stopTestServer = async (refs = {}) => {
     const { server, io } = refs;
 
-    if (io && typeof io.close === "function") {
-        await new Promise((resolve) => {
-            try {
-                io.close(() => resolve());
-            } catch {
-                resolve();
+    try {
+        if (io && typeof io.close === "function") {
+            if (typeof io.disconnectSockets === "function") {
+                io.disconnectSockets(true);
             }
-        });
-    }
-
-    if (server && server.listening) {
-        if (typeof server.closeAllConnections === "function") {
-            server.closeAllConnections();
-        }
-        await new Promise((resolve, reject) => {
-            server.close((err) => {
-                if (err) {
-                    return reject(err);
+            await new Promise((resolve) => {
+                try {
+                    io.close(() => resolve());
+                } catch {
+                    resolve();
                 }
-                return resolve();
             });
-        });
-    }
+        }
 
-    await disconnectTestDatabase();
+        if (server && server.listening) {
+            if (typeof server.closeIdleConnections === "function") {
+                server.closeIdleConnections();
+            }
+            if (typeof server.closeAllConnections === "function") {
+                server.closeAllConnections();
+            }
+            await new Promise((resolve, reject) => {
+                server.close((err) => {
+                    if (err) {
+                        return reject(err);
+                    }
+                    return resolve();
+                });
+            });
+        }
+    } finally {
+        clearCachedServerModule();
+        await disconnectTestDatabase();
+    }
 };
 
 /**
@@ -54,41 +73,56 @@ const startTestServer = async (options = {}) => {
     configureTestEnv();
     await connectTestDatabase({ dbName: options.dbName });
 
-    // Import backend only after test env and DB guard are verified
-    const { app, server, io } = require("../../server");
+    let app;
+    let server;
+    let io;
 
-    if (!server.listening) {
-        await new Promise((resolve, reject) => {
-            const onError = (err) => {
-                server.off("listening", onListening);
-                reject(err);
-            };
-            const onListening = () => {
-                server.off("error", onError);
-                resolve();
-            };
+    try {
+        // Import a fresh backend instance only after test env and DB guard are verified
+        clearCachedServerModule();
+        ({ app, server, io } = require("../../server"));
 
-            server.once("error", onError);
-            server.once("listening", onListening);
-            server.listen(0, "127.0.0.1");
-        });
-    }
+        if (!server.listening) {
+            await new Promise((resolve, reject) => {
+                const onError = (err) => {
+                    server.off("listening", onListening);
+                    reject(err);
+                };
+                const onListening = () => {
+                    server.off("error", onError);
+                    resolve();
+                };
 
-    const address = server.address();
-    if (!address || typeof address === "string") {
+                server.once("error", onError);
+                server.once("listening", onListening);
+                server.listen(0, "127.0.0.1");
+            });
+        }
+
+        const address = server.address();
+        if (!address || typeof address === "string") {
+            throw new Error("Failed to resolve ephemeral test server port.");
+        }
+
+        const baseUrl = `http://127.0.0.1:${address.port}`;
+        let stopPromise = null;
+
+        return {
+            app,
+            server,
+            io,
+            baseUrl,
+            stop: () => {
+                if (!stopPromise) {
+                    stopPromise = stopTestServer({ server, io });
+                }
+                return stopPromise;
+            }
+        };
+    } catch (err) {
         await stopTestServer({ server, io });
-        throw new Error("Failed to resolve ephemeral test server port.");
+        throw err;
     }
-
-    const baseUrl = `http://127.0.0.1:${address.port}`;
-
-    return {
-        app,
-        server,
-        io,
-        baseUrl,
-        stop: () => stopTestServer({ server, io })
-    };
 };
 
 module.exports = {
